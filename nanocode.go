@@ -655,7 +655,7 @@ func callOpenRouter(messages []Message, tools []map[string]interface{}) (*APIRes
 		Model:     model,
 		Messages:  messages,
 		Tools:     tools,
-		MaxTokens: 4096,
+		MaxTokens: 8192,
 	}
 
 	jsonBody, err := json.Marshal(reqBody)

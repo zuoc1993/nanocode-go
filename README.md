@@ -1,6 +1,6 @@
 # nanocode-go
 
-Minimal Claude Code alternative in Go. Single file, zero dependencies, ~350 lines.
+Minimal Claude Code alternative in Go. Single file, zero dependencies, ~670 lines.
 
 ## Features
 

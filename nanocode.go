@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -491,6 +492,11 @@ func callOpenRouter(messages []Message, tools []map[string]interface{}) (*APIRes
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("API returned %d: %s", resp.StatusCode, string(body))
+	}
+
 	var apiResp APIResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
@@ -520,13 +526,18 @@ func main() {
 	}
 
 	// Initialize conversation
-	cwd, _ := os.Getwd()
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "unknown"
+	}
 	messages := []Message{
 		{
 			Role:    "system",
 			Content: fmt.Sprintf("You are a concise coding assistant. Current working directory: %s", cwd),
 		},
 	}
+
+	const maxMessages = 50 // Limit conversation to prevent OOM and token limits
 
 	fmt.Println(colorGreen + "nanocode-go started. Type /q to quit, /c to clear conversation." + colorReset)
 	fmt.Println()
@@ -565,6 +576,11 @@ func main() {
 			Role:    "user",
 			Content: input,
 		})
+
+		// Truncate conversation if too long (keep system message + last N messages)
+		if len(messages) > maxMessages {
+			messages = append(messages[:1], messages[len(messages)-maxMessages+1:]...)
+		}
 
 		// Agentic loop
 		for {

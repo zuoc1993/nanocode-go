@@ -2,20 +2,71 @@
 
 ## Project Overview
 
-**nanocode-go** - Minimal Claude Code alternative written in Go. Single file (~931 lines), zero external dependencies, feature-parity with original Python nanocode.
+**nanocode-go** - Professional coding agent in Go. Single file (~980 lines), zero external dependencies, feature-parity with Claude Code.
 
 **Key Features:**
-- Agentic coding loop with 6 tools: read, write, edit, glob, grep, bash
+- Agentic coding loop with 7 tools: read, write, edit, glob, grep, bash, web_fetch
+- Professional system prompt with best practices
 - OpenRouter API support with configurable models
 - Recursive file patterns (`**/*.go`)
 - Real-time bash output streaming with 30s timeout
 - Markdown bold rendering in terminal
 - Dynamic UI (separator width, model display)
+- AGENTS.md auto-discovery on startup
 
 **Tech Stack:**
 - Go 1.25.2
 - Standard library only (no external deps)
 - OpenRouter API for LLM access
+
+## Development Workflow
+
+When working on this project, follow this workflow:
+
+### 1. ANALYZE
+Before writing code, understand the codebase:
+```bash
+# Use glob to find relevant files
+glob **/*.go
+
+# Use grep to search for patterns
+grep "func.*tool" *.go
+
+# Read existing code to understand patterns
+read nanocode.go
+```
+
+### 2. PLAN
+Create an implementation plan before coding:
+- Break complex tasks into smaller steps
+- Consider edge cases and error handling
+- Plan your tests before implementation
+
+### 3. IMPLEMENT
+Write production-quality code:
+- Follow existing code style
+- Add error handling
+- Keep functions focused and small
+- Use meaningful variable names
+
+### 4. TEST
+Always write and run tests:
+```bash
+# Run all tests
+go test -v
+
+# Run specific test
+go test -v -run TestToolNew
+
+# Check coverage
+go test -cover
+```
+
+### 5. VERIFY
+Before considering done:
+- Ensure all tests pass
+- Verify code compiles: `go build nanocode.go`
+- Check no new external dependencies introduced
 
 ## Quick Start
 
@@ -44,16 +95,17 @@ go test -v -run TestToolRead
 go test -cover
 ```
 
-**Test Coverage:** 43 test cases covering all 6 tools and helper functions.
+**Test Coverage:** 49 test cases covering all 7 tools and helper functions.
 
 ## Project Structure
 
 ```
 .
-├── nanocode.go          # Main implementation (~931 lines)
-├── nanocode_test.go     # Unit tests (43 test cases)
+├── nanocode.go          # Main implementation (~980 lines)
+├── nanocode_test.go     # Unit tests (49 test cases)
 ├── go.mod               # Go module definition
 ├── README.md            # User documentation
+├── AGENTS.md            # This file - agent guidelines
 └── docs/plans/          # Implementation plans
 ```
 
@@ -61,7 +113,7 @@ go test -cover
 
 ### Adding a New Tool
 
-1. **Define tool in `Tools` map** (around line 60):
+1. **Define tool in `Tools` map** (around line 90):
 ```go
 "newtool": {
     Name:        "newtool",
@@ -73,7 +125,7 @@ go test -cover
 2. **Implement handler function**:
 ```go
 func toolNewtool(args map[string]interface{}) (string, bool) {
-    // Extract arguments
+    // Extract arguments with type checking
     param, ok := args["param"].(string)
     if !ok {
         return "Error: param must be a string", true
@@ -131,6 +183,7 @@ func TestToolNewtool(t *testing.T) {
 - **Error messages**: Start with "Error: " and be descriptive
 - **Line count**: Keep single-file architecture (~900-1000 lines acceptable)
 - **Tests**: Table-driven tests with `t.TempDir()` for file operations
+- **Comments**: Add comments for complex logic and public functions
 
 ### Key Constants
 
@@ -168,6 +221,48 @@ if input == "/q" || input == "quit" {  // Add alias here
 }
 ```
 
+## Tool Reference
+
+### read
+Read file contents with line numbers.
+- `path`: file path (required)
+- `offset`: line number to start from (default: 0)
+- `limit`: max lines to read (default: entire file)
+
+### write
+Write content to a file.
+- `path`: file path (required)
+- `content`: content to write (required)
+
+### edit
+Replace string in a file.
+- `path`: file path (required)
+- `old`: string to replace (required)
+- `new`: replacement string (required)
+- `all`: replace all occurrences (default: false)
+
+### glob
+Find files matching a pattern.
+- `pattern`: glob pattern like "**/*.go" (required)
+- `path`: base directory (default: current directory)
+
+### grep
+Search files for regex pattern.
+- `pattern`: regex pattern (required)
+- `path`: file path or glob pattern (default: ".")
+- Max 50 results returned
+
+### bash
+Execute shell command with 30s timeout.
+- `cmd`: command to execute (required)
+- Real-time streaming output
+
+### web_fetch
+Fetch content from URL (HTTP GET).
+- `url`: URL to fetch (required)
+- `max_length`: max characters (default: 50000, max: 100000)
+- Security: blocks localhost and private networks
+
 ## API Integration
 
 The project uses OpenRouter API with the following headers:
@@ -197,17 +292,24 @@ API endpoint: `https://openrouter.ai/api/v1/chat/completions`
 
 **Agentic Loop:**
 1. User input → messages slice
-2. API call with tool schemas
-3. Assistant response (text + tool_calls)
-4. Execute tools, collect results
-5. Send tool_results back to API
-6. Repeat until no more tool_calls
+2. System prompt + AGENTS.md (if exists) loaded
+3. API call with tool schemas
+4. Assistant response (text + tool_calls)
+5. Execute tools, collect results
+6. Send tool_results back to API
+7. Repeat until no more tool_calls
 
 **Message Structure:**
 - `role`: "system", "user", "assistant", "tool"
 - `content`: text content
 - `tool_calls`: array of requested tool calls
 - `tool_call_id`: for tool result association
+
+**System Prompt Features:**
+- Professional coding assistant persona
+- 7 core principles (think, plan, implement, test, tools, concise, safety)
+- Context: time, directory, available tools
+- Structured response format
 
 **Tool Execution Flow:**
 1. Parse `tool_calls` from assistant response

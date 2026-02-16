@@ -1,13 +1,13 @@
 # nanocode-go
 
-Minimal Claude Code alternative in Go. Single file, zero dependencies, ~930 lines.
+Minimal Claude Code alternative in Go. Single file, zero dependencies, ~1280 lines.
 
 A faithful Go port of [nanocode](https://github.com/1rgs/nanocode) with full feature parity.
 
 ## Features
 
 - Full agentic loop with tool use
-- 6 tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`
+- 8 tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `web_fetch`, `web_search`
 - Conversation history (limited to 50 messages)
 - Colored terminal output with markdown rendering (**bold**)
 - OpenRouter API support with configurable model
@@ -55,6 +55,8 @@ export OPENROUTER_API_KEY="your-key"
 | `glob` | Find files by pattern, supports recursive `**/*.go` |
 | `grep` | Search files with regex (max 50 results) |
 | `bash` | Execute shell command with 30s timeout, streaming output |
+| `web_fetch` | Fetch content from URL with safety checks |
+| `web_search` | Search the web using DuckDuckGo |
 
 ### Tool Examples
 
@@ -76,6 +78,12 @@ export OPENROUTER_API_KEY="your-key"
 
 # Bash with real-time output
 ❯ bash go test ./...
+
+# Fetch web content
+❯ web_fetch https://example.com
+
+# Search the web
+❯ web_search "golang best practices"
 ```
 
 ## Example Session
@@ -98,7 +106,7 @@ nanocode-go started.
 
 This Go version maintains feature parity with the original Python nanocode:
 
-- ✅ All 6 tools implemented
+- ✅ All 8 tools implemented
 - ✅ Recursive glob/grep with `**` patterns
 - ✅ Real-time bash output streaming
 - ✅ 30 second bash timeout

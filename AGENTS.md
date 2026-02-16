@@ -2,10 +2,10 @@
 
 ## Project Overview
 
-**nanocode-go** - Professional coding agent in Go. Single file (~980 lines), zero external dependencies, feature-parity with Claude Code.
+**nanocode-go** - Professional coding agent in Go. Single file (~1280 lines), zero external dependencies, feature-parity with Claude Code.
 
 **Key Features:**
-- Agentic coding loop with 7 tools: read, write, edit, glob, grep, bash, web_fetch
+- Agentic coding loop with 8 tools: read, write, edit, glob, grep, bash, web_fetch, web_search
 - Professional system prompt with best practices
 - OpenRouter API support with configurable models
 - Recursive file patterns (`**/*.go`)
@@ -95,14 +95,14 @@ go test -v -run TestToolRead
 go test -cover
 ```
 
-**Test Coverage:** 49 test cases covering all 7 tools and helper functions.
+**Test Coverage:** 55 test cases covering all 8 tools and helper functions.
 
 ## Project Structure
 
 ```
 .
-├── nanocode.go          # Main implementation (~980 lines)
-├── nanocode_test.go     # Unit tests (49 test cases)
+├── nanocode.go          # Main implementation (~1280 lines)
+├── nanocode_test.go     # Unit tests (55 test cases)
 ├── go.mod               # Go module definition
 ├── README.md            # User documentation
 ├── AGENTS.md            # This file - agent guidelines
@@ -262,6 +262,13 @@ Fetch content from URL (HTTP GET).
 - `url`: URL to fetch (required)
 - `max_length`: max characters (default: 50000, max: 100000)
 - Security: blocks localhost and private networks
+
+### web_search
+Search the web using DuckDuckGo.
+- `query`: search query string (required)
+- `max_results`: max results to return (default: 10, max: 20)
+- Returns: JSON array with title, url, and snippet fields
+- Security: filters out localhost and private network URLs
 
 ## API Integration
 

@@ -94,6 +94,11 @@ var Tools = map[string]Tool{
 		Description: "Fetch content from a URL (HTTP GET)",
 		Handler:     toolWebFetch,
 	},
+	"web_search": {
+		Name:        "web_search",
+		Description: "Search the web using DuckDuckGo and return results",
+		Handler:     toolWebSearch,
+	},
 }
 
 // toolRead reads a file and returns content with line numbers
@@ -478,6 +483,190 @@ func toolWebFetch(args map[string]interface{}) (string, bool) {
 	return content, false
 }
 
+// SearchResult represents a single web search result
+type SearchResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet"`
+}
+
+// Pre-compiled regex patterns for web search parsing
+var (
+	// titleRegex matches DuckDuckGo result links
+	titleRegex = regexp.MustCompile(`<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([^<]*)</a>`)
+	// snippetRegex matches DuckDuckGo result snippets
+	snippetRegex = regexp.MustCompile(`<a[^>]*class="result__snippet"[^>]*href="[^"]*"[^>]*>([^<]*)</a>`)
+	// altRegex for alternative result format
+	altRegex = regexp.MustCompile(`<result[^>]*url="([^"]*)"[^>]*>([^<]*)</result>`)
+	// htmlTagRegex for cleaning HTML tags
+	htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
+	// whitespaceRegex for normalizing whitespace
+	whitespaceRegex = regexp.MustCompile(`\s+`)
+)
+
+// isSafeURL checks if a URL is safe (not localhost or private network)
+func isSafeURL(urlStr string) bool {
+	u, err := url.Parse(urlStr)
+	if err != nil {
+		return false
+	}
+
+	// Require scheme and host
+	if u.Scheme == "" || u.Host == "" {
+		return false
+	}
+
+	host := strings.ToLower(u.Hostname())
+	// Block localhost and private networks
+	if host == "localhost" || host == "127.0.0.1" ||
+		strings.HasPrefix(host, "192.168.") ||
+		strings.HasPrefix(host, "10.") ||
+		strings.HasPrefix(host, "172.") {
+		return false
+	}
+	return true
+}
+
+// cleanHTML removes HTML tags and decodes common entities
+func cleanHTML(s string) string {
+	// Remove HTML tags
+	s = htmlTagRegex.ReplaceAllString(s, "")
+
+	// Decode common HTML entities
+	s = strings.ReplaceAll(s, "&amp;", "&")
+	s = strings.ReplaceAll(s, "&lt;", "<")
+	s = strings.ReplaceAll(s, "&gt;", ">")
+	s = strings.ReplaceAll(s, "&quot;", "\"")
+	s = strings.ReplaceAll(s, "&#39;", "'")
+	s = strings.ReplaceAll(s, "&nbsp;", " ")
+
+	// Clean up whitespace
+	s = whitespaceRegex.ReplaceAllString(s, " ")
+	s = strings.TrimSpace(s)
+
+	return s
+}
+
+// toolWebSearch searches the web using DuckDuckGo
+func toolWebSearch(args map[string]interface{}) (string, bool) {
+	query, ok := args["query"].(string)
+	if !ok || query == "" {
+		return "Error: query must be a non-empty string", true
+	}
+
+	// Default max results is 10, maximum is 20
+	maxResults := 10
+	if v, ok := args["max_results"].(float64); ok && v > 0 {
+		maxResults = int(v)
+		if maxResults > 20 {
+			maxResults = 20
+		}
+	}
+
+	// Build DuckDuckGo HTML search URL
+	searchURL := fmt.Sprintf("https://html.duckduckgo.com/html/?q=%s", url.QueryEscape(query))
+
+	// Create HTTP client with timeout
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+	}
+
+	req, err := http.NewRequest("GET", searchURL, nil)
+	if err != nil {
+		return fmt.Sprintf("Error creating request: %v", err), true
+	}
+
+	// Set User-Agent to avoid being blocked
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Sprintf("Error performing search: %v", err), true
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("HTTP Error %d", resp.StatusCode), true
+	}
+
+	// Read response body with limit
+	limitedReader := io.LimitReader(resp.Body, 1024*1024) // 1MB limit
+	body, err := io.ReadAll(limitedReader)
+	if err != nil {
+		return fmt.Sprintf("Error reading response: %v", err), true
+	}
+
+	htmlContent := string(body)
+
+	// Parse results using pre-compiled regex
+	var results []SearchResult
+	seenURLs := make(map[string]bool) // For deduplication
+
+	titleMatches := titleRegex.FindAllStringSubmatch(htmlContent, -1)
+	snippetMatches := snippetRegex.FindAllStringSubmatch(htmlContent, -1)
+
+	// Build results from matches
+	for i := 0; i < len(titleMatches) && len(results) < maxResults; i++ {
+		if len(titleMatches[i]) >= 3 {
+			resultURL := titleMatches[i][1]
+
+			// Skip unsafe URLs (localhost, private networks)
+			if !isSafeURL(resultURL) {
+				continue
+			}
+
+			// Skip duplicate URLs
+			if seenURLs[resultURL] {
+				continue
+			}
+			seenURLs[resultURL] = true
+
+			result := SearchResult{
+				URL:   resultURL,
+				Title: cleanHTML(titleMatches[i][2]),
+			}
+			// Add snippet if available
+			if i < len(snippetMatches) && len(snippetMatches[i]) >= 2 {
+				result.Snippet = cleanHTML(snippetMatches[i][1])
+			}
+			results = append(results, result)
+		}
+	}
+
+	// If no results found via regex, try alternative parsing
+	if len(results) == 0 {
+		altMatches := altRegex.FindAllStringSubmatch(htmlContent, -1)
+		for i := 0; i < len(altMatches) && len(results) < maxResults; i++ {
+			if len(altMatches[i]) >= 3 {
+				resultURL := altMatches[i][1]
+
+				// Skip unsafe URLs and duplicates
+				if !isSafeURL(resultURL) || seenURLs[resultURL] {
+					continue
+				}
+				seenURLs[resultURL] = true
+
+				results = append(results, SearchResult{
+					URL:   resultURL,
+					Title: cleanHTML(altMatches[i][2]),
+				})
+			}
+		}
+	}
+
+	if len(results) == 0 {
+		return "No search results found", false
+	}
+
+	// Format results as JSON
+	jsonResults, err := json.MarshalIndent(results, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("Error formatting results: %v", err), true
+	}
+
+	return string(jsonResults), false
+}
+
 // toolBash executes a shell command with 30 second timeout
 // Streams output in real-time for better UX
 func toolBash(args map[string]interface{}) (string, bool) {
@@ -707,6 +896,28 @@ func getToolSchemas() []map[string]interface{} {
 						},
 					},
 					"required": []string{"url"},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]interface{}{
+				"name":        "web_search",
+				"description": "Search the web using DuckDuckGo and return results. Returns JSON array with title, url, and snippet fields.",
+				"parameters": map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"query": map[string]string{
+							"type":        "string",
+							"description": "Search query string",
+						},
+						"max_results": map[string]interface{}{
+							"type":        "integer",
+							"description": "Maximum number of results to return (default: 10, max: 20)",
+							"default":     10,
+						},
+					},
+					"required": []string{"query"},
 				},
 			},
 		},

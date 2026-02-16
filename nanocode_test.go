@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,6 +477,131 @@ func TestToolWebFetch(t *testing.T) {
 				if !strings.Contains(got, tt.contains) {
 					t.Errorf("toolWebFetch() = %v, want containing %v", got, tt.contains)
 				}
+			}
+		})
+	}
+}
+
+// Test toolWebSearch
+func TestToolWebSearch(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		maxResults float64
+		wantErr    bool
+		wantEmpty  bool
+	}{
+		{
+			name:      "valid search",
+			query:     "golang programming",
+			wantErr:   false,
+			wantEmpty: false,
+		},
+		{
+			name:    "empty query",
+			query:   "",
+			wantErr: true,
+		},
+		{
+			name:       "with max_results",
+			query:      "test",
+			maxResults: 5,
+			wantErr:    false,
+			wantEmpty:  false,
+		},
+		{
+			name:       "max_results over limit",
+			query:      "test",
+			maxResults: 50,
+			wantErr:    false,
+			wantEmpty:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := map[string]interface{}{
+				"query": tt.query,
+			}
+			if tt.maxResults > 0 {
+				args["max_results"] = tt.maxResults
+			}
+
+			got, isErr := toolWebSearch(args)
+			if isErr != tt.wantErr {
+				t.Errorf("toolWebSearch() error = %v, wantErr %v, got = %v", isErr, tt.wantErr, got)
+				return
+			}
+			if !tt.wantErr && !tt.wantEmpty && got == "" {
+				t.Errorf("toolWebSearch() returned empty result")
+			}
+			if !tt.wantErr && got != "" {
+				// Verify it's valid JSON
+				var results []SearchResult
+				if err := json.Unmarshal([]byte(got), &results); err != nil {
+					t.Errorf("toolWebSearch() returned invalid JSON: %v", err)
+				}
+				// Check max results limit
+				expectedMax := 10
+				if tt.maxResults > 0 && tt.maxResults < 20 {
+					expectedMax = int(tt.maxResults)
+				} else if tt.maxResults >= 20 {
+					expectedMax = 20
+				}
+				if len(results) > expectedMax {
+					t.Errorf("toolWebSearch() returned %d results, want max %d", len(results), expectedMax)
+				}
+			}
+		})
+	}
+}
+
+// Test isSafeURL
+func TestIsSafeURL(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{"example.com", "https://example.com", true},
+		{"localhost", "http://localhost:8080", false},
+		{"127.0.0.1", "http://127.0.0.1", false},
+		{"192.168.x", "http://192.168.1.1", false},
+		{"10.x", "http://10.0.0.1", false},
+		{"172.x", "http://172.16.0.1", false},
+		{"invalid", "not-a-url", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := isSafeURL(tt.url)
+			if got != tt.want {
+				t.Errorf("isSafeURL(%q) = %v, want %v", tt.url, got, tt.want)
+			}
+		})
+	}
+}
+
+// Test cleanHTML
+func TestCleanHTML(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"simple tag", "<b>bold</b>", "bold"},
+		{"multiple tags", "<p>hello <b>world</b></p>", "hello world"},
+		{"entities", "&amp;&lt;&gt;&quot;&#39;", "&<>\"'"},
+		{"nbsp", "hello&nbsp;world", "hello world"},
+		{"whitespace", "  hello   world  ", "hello world"},
+		{"mixed", "<p>  hello &amp;  world  </p>", "hello & world"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cleanHTML(tt.input)
+			if got != tt.want {
+				t.Errorf("cleanHTML(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

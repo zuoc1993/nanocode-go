@@ -884,10 +884,22 @@ func main() {
 	if err != nil {
 		cwd = "unknown"
 	}
+
+	// Get current time for system prompt
+	currentTime := time.Now().Format("2006-01-02 15:04:05 MST")
+
+	// Build system prompt with context
+	systemPrompt := fmt.Sprintf(`You are a coding assistant. Follow these guidelines:
+- Current time: %s
+- Working directory: %s
+- Always create a plan before implementation
+- Write tests for new features
+- Use the read tool to explore code before making changes`, currentTime, cwd)
+
 	messages := []Message{
 		{
 			Role:    "system",
-			Content: fmt.Sprintf("You are a concise coding assistant. Current working directory: %s", cwd),
+			Content: systemPrompt,
 		},
 	}
 
@@ -909,6 +921,7 @@ func main() {
 	fmt.Println()
 
 	reader := bufio.NewReader(os.Stdin)
+	isFirstMessage := true
 
 	for {
 		// Print prompt
@@ -935,6 +948,24 @@ func main() {
 		}
 		if input == "" {
 			continue
+		}
+
+		// On first message, try to read AGENTS.md for coding guidelines
+		if isFirstMessage {
+			isFirstMessage = false
+			agentsPath := filepath.Join(cwd, "AGENTS.md")
+			if content, err := os.ReadFile(agentsPath); err == nil {
+				// Add AGENTS.md content as context before user message
+				messages = append(messages, Message{
+					Role:    "user",
+					Content: "Please read and follow these project guidelines:\n\n" + string(content),
+				})
+				// Get assistant acknowledgment
+				messages = append(messages, Message{
+					Role:    "assistant",
+					Content: "I'll follow the project guidelines from AGENTS.md. Let's proceed.",
+				})
+			}
 		}
 
 		// Add user message

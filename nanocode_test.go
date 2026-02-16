@@ -411,6 +411,76 @@ func TestToolGrep(t *testing.T) {
 	}
 }
 
+// Test toolWebFetch
+func TestToolWebFetch(t *testing.T) {
+	tests := []struct {
+		name     string
+		url      string
+		args     map[string]interface{}
+		maxLen   float64
+		wantErr  bool
+		contains string
+	}{
+		{
+			name:     "fetch example.com",
+			url:      "https://example.com",
+			wantErr:  false,
+			contains: "Example Domain",
+		},
+		{
+			name:    "invalid URL format",
+			url:     "not-a-url",
+			wantErr: true,
+		},
+		{
+			name:    "localhost blocked",
+			url:     "http://localhost:8080",
+			wantErr: true,
+		},
+		{
+			name:    "127.0.0.1 blocked",
+			url:     "http://127.0.0.1/secret",
+			wantErr: true,
+		},
+		{
+			name:    "invalid scheme (ftp)",
+			url:     "ftp://example.com/file",
+			wantErr: true,
+		},
+		{
+			name:    "url must be string",
+			url:     "",
+			args:    map[string]interface{}{"url": 123},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var args map[string]interface{}
+			if tt.args != nil {
+				args = tt.args
+			} else {
+				args = map[string]interface{}{"url": tt.url}
+			}
+			if tt.maxLen > 0 {
+				args["max_length"] = tt.maxLen
+			}
+
+			got, isErr := toolWebFetch(args)
+			if isErr != tt.wantErr {
+				t.Errorf("toolWebFetch() error = %v, wantErr %v, got = %v", isErr, tt.wantErr, got)
+				return
+			}
+			if !tt.wantErr && tt.contains != "" {
+				if !strings.Contains(got, tt.contains) {
+					t.Errorf("toolWebFetch() = %v, want containing %v", got, tt.contains)
+				}
+			}
+		})
+	}
+}
+
 // Test toolBash
 func TestToolBash(t *testing.T) {
 	tests := []struct {

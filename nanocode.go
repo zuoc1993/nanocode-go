@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,6 +88,11 @@ var Tools = map[string]Tool{
 		Name:        "bash",
 		Description: "Execute a shell command",
 		Handler:     toolBash,
+	},
+	"web_fetch": {
+		Name:        "web_fetch",
+		Description: "Fetch content from a URL (HTTP GET)",
+		Handler:     toolWebFetch,
 	},
 }
 
@@ -396,6 +402,82 @@ func toolGrep(args map[string]interface{}) (string, bool) {
 	return strings.Join(results, "\n"), false
 }
 
+// toolWebFetch fetches content from a URL using HTTP GET
+func toolWebFetch(args map[string]interface{}) (string, bool) {
+	urlStr, ok := args["url"].(string)
+	if !ok {
+		return "Error: url must be a string", true
+	}
+
+	// Validate URL format and scheme
+	u, err := url.Parse(urlStr)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "Error: invalid URL format (must be http or https)", true
+	}
+
+	// Block access to localhost and private networks for security
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || host == "127.0.0.1" || strings.HasPrefix(host, "192.168.") ||
+		strings.HasPrefix(host, "10.") || strings.HasPrefix(host, "172.") {
+		return "Error: access to localhost or private networks is not allowed", true
+	}
+
+	// Default max length is 50000 characters
+	maxLength := 50000
+	if v, ok := args["max_length"].(float64); ok && v > 0 {
+		maxLength = int(v)
+		// Hard upper limit to prevent abuse
+		if maxLength > 100000 {
+			maxLength = 100000
+		}
+	}
+
+	// Create request with timeout and redirect limit
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		},
+	}
+
+	req, err := http.NewRequest("GET", urlStr, nil)
+	if err != nil {
+		return fmt.Sprintf("Error creating request: %v", err), true
+	}
+
+	// Set User-Agent to avoid being blocked by some sites
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; nanocode-go/1.0)")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Sprintf("Error fetching URL: %v", err), true
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("HTTP Error %d", resp.StatusCode), true
+	}
+
+	// Use LimitReader to avoid reading huge responses into memory
+	limitedReader := io.LimitReader(resp.Body, int64(maxLength)+1)
+	body, err := io.ReadAll(limitedReader)
+	if err != nil {
+		return fmt.Sprintf("Error reading response: %v", err), true
+	}
+
+	content := string(body)
+
+	// Truncate if content exceeds max length
+	if len(content) > maxLength {
+		content = content[:maxLength] + fmt.Sprintf("\n\n[Content truncated. Total length: %d+ characters]", maxLength)
+	}
+
+	return content, false
+}
+
 // toolBash executes a shell command with 30 second timeout
 // Streams output in real-time for better UX
 func toolBash(args map[string]interface{}) (string, bool) {
@@ -603,6 +685,28 @@ func getToolSchemas() []map[string]interface{} {
 						},
 					},
 					"required": []string{"cmd"},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]interface{}{
+				"name":        "web_fetch",
+				"description": "Fetch content from a URL (HTTP GET). Returns the response body.",
+				"parameters": map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"url": map[string]string{
+							"type":        "string",
+							"description": "URL to fetch",
+						},
+						"max_length": map[string]interface{}{
+							"type":        "integer",
+							"description": "Maximum characters to return (default: 50000)",
+							"default":     50000,
+						},
+					},
+					"required": []string{"url"},
 				},
 			},
 		},

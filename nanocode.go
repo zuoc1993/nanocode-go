@@ -704,6 +704,42 @@ func truncate(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
+// renderMarkdown converts basic markdown to terminal formatting
+// Supports: **bold** → bold text
+func renderMarkdown(s string) string {
+	// Replace **text** with bold ANSI codes
+	// Use a simple regex-like approach
+	var result strings.Builder
+	i := 0
+	for i < len(s) {
+		if i+1 < len(s) && s[i] == '*' && s[i+1] == '*' {
+			// Found **, look for closing **
+			end := i + 2
+			for end+1 < len(s) {
+				if s[end] == '*' && s[end+1] == '*' {
+					// Found closing **
+					content := s[i+2 : end]
+					result.WriteString("\033[1m") // Bold on
+					result.WriteString(content)
+					result.WriteString("\033[0m") // Reset
+					i = end + 2
+					break
+				}
+				end++
+			}
+			if end+1 >= len(s) {
+				// No closing ** found, treat as literal
+				result.WriteByte(s[i])
+				i++
+			}
+		} else {
+			result.WriteByte(s[i])
+			i++
+		}
+	}
+	return result.String()
+}
+
 func main() {
 	// Check for API key
 	if os.Getenv("OPENROUTER_API_KEY") == "" {
@@ -792,9 +828,9 @@ func main() {
 			// Add assistant message to history
 			messages = append(messages, assistantMsg)
 
-			// Print assistant text content
+			// Print assistant text content with markdown rendering
 			if assistantMsg.Content != "" {
-				fmt.Println(colorCyan + "⏺ " + assistantMsg.Content + colorReset)
+				fmt.Println(colorCyan + "⏺ " + renderMarkdown(assistantMsg.Content) + colorReset)
 			}
 
 			// Check for tool calls

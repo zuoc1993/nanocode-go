@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -367,6 +369,8 @@ func toolGrep(args map[string]interface{}) (string, bool) {
 	}
 
 	var results []string
+	const maxResults = 50 // Limit results like Python version
+
 	for _, file := range files {
 		info, err := os.Stat(file)
 		if err != nil || info.IsDir() {
@@ -382,6 +386,9 @@ func toolGrep(args map[string]interface{}) (string, bool) {
 		for i, line := range lines {
 			if re.MatchString(line) {
 				results = append(results, fmt.Sprintf("%s:%d: %s", file, i+1, line))
+				if len(results) >= maxResults {
+					return strings.Join(results, "\n"), false
+				}
 			}
 		}
 	}
@@ -389,15 +396,70 @@ func toolGrep(args map[string]interface{}) (string, bool) {
 	return strings.Join(results, "\n"), false
 }
 
-// toolBash executes a shell command
+// toolBash executes a shell command with 30 second timeout
+// Streams output in real-time for better UX
 func toolBash(args map[string]interface{}) (string, bool) {
 	cmd, ok := args["cmd"].(string)
 	if !ok {
 		return "Error: cmd must be a string", true
 	}
 
-	out, err := exec.Command("sh", "-c", cmd).CombinedOutput()
-	output := string(out)
+	// Create context with 30 second timeout (matching Python version)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Create command with context
+	command := exec.CommandContext(ctx, "sh", "-c", cmd)
+
+	// Get stdout and stderr pipes for streaming
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return fmt.Sprintf("Error creating stdout pipe: %v", err), true
+	}
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		return fmt.Sprintf("Error creating stderr pipe: %v", err), true
+	}
+
+	// Start the command
+	if err := command.Start(); err != nil {
+		return fmt.Sprintf("Error starting command: %v", err), true
+	}
+
+	// Read output in real-time
+	var outputLines []string
+	var mu sync.Mutex
+
+	// Function to read from a pipe
+	readPipe := func(pipe io.Reader, prefix string) {
+		scanner := bufio.NewScanner(pipe)
+		for scanner.Scan() {
+			line := scanner.Text()
+			mu.Lock()
+			outputLines = append(outputLines, line)
+			mu.Unlock()
+			// Print in real-time like Python version
+			fmt.Printf("  %s %s\n", prefix, line)
+		}
+	}
+
+	// Read stdout and stderr concurrently
+	go readPipe(stdout, "│")
+	go readPipe(stderr, "│")
+
+	// Wait for command to complete
+	err = command.Wait()
+
+	// Check for timeout
+	if ctx.Err() == context.DeadlineExceeded {
+		return "Error: command timed out after 30 seconds", true
+	}
+
+	// Collect all output
+	mu.Lock()
+	output := strings.Join(outputLines, "\n")
+	mu.Unlock()
+
 	if err != nil {
 		return output + fmt.Sprintf("\nError: %v", err), true
 	}

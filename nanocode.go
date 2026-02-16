@@ -102,11 +102,6 @@ func toolRead(args map[string]interface{}) (string, bool) {
 		offset = int(v)
 	}
 
-	limit := 100
-	if v, ok := args["limit"].(float64); ok {
-		limit = int(v)
-	}
-
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Sprintf("Error reading file: %v", err), true
@@ -121,9 +116,14 @@ func toolRead(args map[string]interface{}) (string, bool) {
 		return "", false
 	}
 
-	end := start + limit
-	if end > len(lines) {
-		end = len(lines)
+	// Default limit is entire file (from offset to end)
+	end := len(lines)
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		limit := int(v)
+		end = start + limit
+		if end > len(lines) {
+			end = len(lines)
+		}
 	}
 
 	var result strings.Builder
@@ -488,8 +488,7 @@ func getToolSchemas() []map[string]interface{} {
 						},
 						"limit": map[string]interface{}{
 							"type":        "integer",
-							"description": "Maximum number of lines to read",
-							"default":     100,
+							"description": "Maximum number of lines to read (default: entire file)",
 						},
 					},
 					"required": []string{"path"},

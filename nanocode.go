@@ -1,7 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
 )
 
 // Constants
@@ -43,7 +53,233 @@ type Tool struct {
 }
 
 // ToolRegistry maps tool names to Tool definitions
-var Tools = map[string]Tool{}
+var Tools = map[string]Tool{
+	"read": {
+		Name:        "read",
+		Description: "Read file contents with line numbers",
+		Handler:     toolRead,
+	},
+	"write": {
+		Name:        "write",
+		Description: "Write content to a file",
+		Handler:     toolWrite,
+	},
+	"edit": {
+		Name:        "edit",
+		Description: "Replace a string in a file",
+		Handler:     toolEdit,
+	},
+	"glob": {
+		Name:        "glob",
+		Description: "Find files matching a glob pattern",
+		Handler:     toolGlob,
+	},
+	"grep": {
+		Name:        "grep",
+		Description: "Search files for regex pattern",
+		Handler:     toolGrep,
+	},
+	"bash": {
+		Name:        "bash",
+		Description: "Execute a shell command",
+		Handler:     toolBash,
+	},
+}
+
+// toolRead reads a file and returns content with line numbers
+func toolRead(args map[string]interface{}) (string, bool) {
+	path, ok := args["path"].(string)
+	if !ok {
+		return "Error: path must be a string", true
+	}
+
+	offset := 0
+	if v, ok := args["offset"].(float64); ok {
+		offset = int(v)
+	}
+
+	limit := 100
+	if v, ok := args["limit"].(float64); ok {
+		limit = int(v)
+	}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Sprintf("Error reading file: %v", err), true
+	}
+
+	lines := strings.Split(string(content), "\n")
+	start := offset
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(lines) {
+		return "", false
+	}
+
+	end := start + limit
+	if end > len(lines) {
+		end = len(lines)
+	}
+
+	var result strings.Builder
+	for i := start; i < end; i++ {
+		result.WriteString(fmt.Sprintf("%d: %s\n", i+1, lines[i]))
+	}
+	return result.String(), false
+}
+
+// toolWrite writes content to a file
+func toolWrite(args map[string]interface{}) (string, bool) {
+	path, ok := args["path"].(string)
+	if !ok {
+		return "Error: path must be a string", true
+	}
+
+	content, ok := args["content"].(string)
+	if !ok {
+		return "Error: content must be a string", true
+	}
+
+	err := os.WriteFile(path, []byte(content), 0644)
+	if err != nil {
+		return fmt.Sprintf("Error writing file: %v", err), true
+	}
+
+	return fmt.Sprintf("Successfully wrote %d bytes to %s", len(content), path), false
+}
+
+// toolEdit replaces a string in a file
+func toolEdit(args map[string]interface{}) (string, bool) {
+	path, ok := args["path"].(string)
+	if !ok {
+		return "Error: path must be a string", true
+	}
+
+	old, ok := args["old"].(string)
+	if !ok {
+		return "Error: old must be a string", true
+	}
+
+	newStr, ok := args["new"].(string)
+	if !ok {
+		return "Error: new must be a string", true
+	}
+
+	all := false
+	if v, ok := args["all"].(bool); ok {
+		all = v
+	}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Sprintf("Error reading file: %v", err), true
+	}
+
+	s := string(content)
+	count := strings.Count(s, old)
+
+	if count == 0 {
+		return "Error: old string not found in file", true
+	}
+
+	if count > 1 && !all {
+		return fmt.Sprintf("Error: found %d matches, use all=true to replace all occurrences", count), true
+	}
+
+	s = strings.ReplaceAll(s, old, newStr)
+	err = os.WriteFile(path, []byte(s), 0644)
+	if err != nil {
+		return fmt.Sprintf("Error writing file: %v", err), true
+	}
+
+	return fmt.Sprintf("Successfully replaced %d occurrence(s)", count), false
+}
+
+// toolGlob finds files matching a pattern, sorted by mod time
+func toolGlob(args map[string]interface{}) (string, bool) {
+	pattern, ok := args["pattern"].(string)
+	if !ok {
+		return "Error: pattern must be a string", true
+	}
+
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return fmt.Sprintf("Error: invalid pattern: %v", err), true
+	}
+
+	// Sort by modification time (newest first)
+	sort.Slice(matches, func(i, j int) bool {
+		fi, err1 := os.Stat(matches[i])
+		fj, err2 := os.Stat(matches[j])
+		if err1 != nil || err2 != nil {
+			return err1 == nil // Files with errors go last
+		}
+		return fi.ModTime().After(fj.ModTime())
+	})
+
+	return strings.Join(matches, "\n"), false
+}
+
+// toolGrep searches files for regex pattern
+func toolGrep(args map[string]interface{}) (string, bool) {
+	pattern, ok := args["pattern"].(string)
+	if !ok {
+		return "Error: pattern must be a string", true
+	}
+
+	path, ok := args["path"].(string)
+	if !ok {
+		return "Error: path must be a string", true
+	}
+
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return fmt.Sprintf("Error: invalid regex: %v", err), true
+	}
+
+	files, err := filepath.Glob(path)
+	if err != nil {
+		return fmt.Sprintf("Error: invalid path pattern: %v", err), true
+	}
+
+	var results []string
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil || info.IsDir() {
+			continue
+		}
+
+		content, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+
+		lines := strings.Split(string(content), "\n")
+		for i, line := range lines {
+			if re.MatchString(line) {
+				results = append(results, fmt.Sprintf("%s:%d: %s", file, i+1, line))
+			}
+		}
+	}
+
+	return strings.Join(results, "\n"), false
+}
+
+// toolBash executes a shell command
+func toolBash(args map[string]interface{}) (string, bool) {
+	cmd, ok := args["cmd"].(string)
+	if !ok {
+		return "Error: cmd must be a string", true
+	}
+
+	out, err := exec.Command("sh", "-c", cmd).CombinedOutput()
+	output := string(out)
+	if err != nil {
+		return output + fmt.Sprintf("\nError: %v", err), true
+	}
+	return output, false
+}
 
 // ToolSchemas returns OpenRouter-compatible tool definitions
 func getToolSchemas() []map[string]interface{} {
@@ -182,6 +418,88 @@ func getToolSchemas() []map[string]interface{} {
 			},
 		},
 	}
+}
+
+// APIRequest represents the request body for OpenRouter
+type APIRequest struct {
+	Model     string                   `json:"model"`
+	Messages  []Message                `json:"messages"`
+	Tools     []map[string]interface{} `json:"tools,omitempty"`
+	MaxTokens int                      `json:"max_tokens"`
+}
+
+// APIResponse represents the response from OpenRouter
+type APIResponse struct {
+	ID      string    `json:"id"`
+	Model   string    `json:"model"`
+	Choices []Choice  `json:"choices"`
+	Error   *APIError `json:"error,omitempty"`
+}
+
+// Choice represents a response choice
+type Choice struct {
+	Index        int     `json:"index"`
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason"`
+}
+
+// APIError represents an API error
+type APIError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+}
+
+// callOpenRouter sends a request to OpenRouter API
+func callOpenRouter(messages []Message, tools []map[string]interface{}) (*APIResponse, error) {
+	apiKey := os.Getenv("OPENROUTER_API_KEY")
+	if apiKey == "" {
+		return nil, fmt.Errorf("OPENROUTER_API_KEY environment variable not set")
+	}
+
+	model := os.Getenv("MODEL")
+	if model == "" {
+		model = "anthropic/claude-3.5-sonnet"
+	}
+
+	reqBody := APIRequest{
+		Model:     model,
+		Messages:  messages,
+		Tools:     tools,
+		MaxTokens: 4096,
+	}
+
+	jsonBody, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("HTTP-Referer", "https://nanocode-go")
+	req.Header.Set("X-Title", "nanocode-go")
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("API request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var apiResp APIResponse
+	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+
+	if apiResp.Error != nil {
+		return nil, fmt.Errorf("API error: %s", apiResp.Error.Message)
+	}
+
+	return &apiResp, nil
 }
 
 func main() {

@@ -199,15 +199,80 @@ func toolEdit(args map[string]interface{}) (string, bool) {
 }
 
 // toolGlob finds files matching a pattern, sorted by mod time
+// Supports recursive patterns like "**/*.go" by walking directories
 func toolGlob(args map[string]interface{}) (string, bool) {
 	pattern, ok := args["pattern"].(string)
 	if !ok {
 		return "Error: pattern must be a string", true
 	}
 
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return fmt.Sprintf("Error: invalid pattern: %v", err), true
+	// Get path prefix (like Python version: path + "/" + pat)
+	path := "."
+	if v, ok := args["path"].(string); ok && v != "" {
+		path = v
+	}
+
+	// Concatenate path and pattern, avoiding double slashes
+	fullPattern := filepath.Join(path, pattern)
+
+	var matches []string
+
+	// Check if pattern contains ** (recursive glob)
+	if strings.Contains(fullPattern, "**") {
+		// Split into base directory and pattern
+		parts := strings.SplitN(fullPattern, "**", 2)
+		baseDir := parts[0]
+		if baseDir == "" {
+			baseDir = "."
+		}
+		// Pattern after ** (e.g., "/*.go" becomes "*.go")
+		suffixPattern := ""
+		if len(parts) > 1 {
+			suffixPattern = strings.TrimPrefix(parts[1], "/")
+		}
+
+		// Walk directory recursively
+		err := filepath.Walk(baseDir, func(filePath string, info os.FileInfo, err error) error {
+			if err != nil {
+				return nil // Skip files we can't access
+			}
+			if info.IsDir() {
+				return nil // Skip directories
+			}
+
+			// Check if file matches suffix pattern
+			if suffixPattern != "" {
+				// Get relative path from baseDir
+				relPath, _ := filepath.Rel(baseDir, filePath)
+				// Match against the suffix pattern
+				// For recursive matching, we need to match the filename part
+				// e.g., "**/*.go" should match "subdir/file.go"
+				matched := false
+				if strings.Contains(suffixPattern, "/") || strings.Contains(suffixPattern, string(filepath.Separator)) {
+					// Pattern has directory components, match full relative path
+					matched, _ = filepath.Match(suffixPattern, relPath)
+				} else {
+					// Pattern is just filename (e.g., "*.go"), match any file with that suffix
+					matched, _ = filepath.Match(suffixPattern, filepath.Base(relPath))
+				}
+				if matched {
+					matches = append(matches, filePath)
+				}
+			} else {
+				matches = append(matches, filePath)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Sprintf("Error walking directory: %v", err), true
+		}
+	} else {
+		// Standard glob (non-recursive)
+		var err error
+		matches, err = filepath.Glob(fullPattern)
+		if err != nil {
+			return fmt.Sprintf("Error: invalid pattern: %v", err), true
+		}
 	}
 
 	// Sort by modification time (newest first)
@@ -224,15 +289,16 @@ func toolGlob(args map[string]interface{}) (string, bool) {
 }
 
 // toolGrep searches files for regex pattern
+// Supports recursive search and file patterns like "**/*.go"
 func toolGrep(args map[string]interface{}) (string, bool) {
 	pattern, ok := args["pattern"].(string)
 	if !ok {
 		return "Error: pattern must be a string", true
 	}
 
-	path, ok := args["path"].(string)
-	if !ok {
-		return "Error: path must be a string", true
+	path := "."
+	if v, ok := args["path"].(string); ok && v != "" {
+		path = v
 	}
 
 	re, err := regexp.Compile(pattern)
@@ -240,9 +306,64 @@ func toolGrep(args map[string]interface{}) (string, bool) {
 		return fmt.Sprintf("Error: invalid regex: %v", err), true
 	}
 
-	files, err := filepath.Glob(path)
-	if err != nil {
-		return fmt.Sprintf("Error: invalid path pattern: %v", err), true
+	var files []string
+
+	// Check if path contains ** (recursive glob)
+	if strings.Contains(path, "**") {
+		// Split into base directory and pattern
+		parts := strings.SplitN(path, "**", 2)
+		baseDir := parts[0]
+		if baseDir == "" {
+			baseDir = "."
+		}
+		// Pattern after ** (e.g., "/*.go" becomes "*.go")
+		suffixPattern := ""
+		if len(parts) > 1 {
+			suffixPattern = strings.TrimPrefix(parts[1], "/")
+		}
+
+		// Walk directory recursively
+		err := filepath.Walk(baseDir, func(filePath string, info os.FileInfo, err error) error {
+			if err != nil {
+				return nil // Skip files we can't access
+			}
+			if info.IsDir() {
+				return nil // Skip directories
+			}
+
+			// Check if file matches suffix pattern
+			if suffixPattern != "" {
+				// Get relative path from baseDir
+				relPath, _ := filepath.Rel(baseDir, filePath)
+				// Match against the suffix pattern
+				// For recursive matching, we need to match the filename part
+				// e.g., "**/*.go" should match "subdir/file.go"
+				matched := false
+				if strings.Contains(suffixPattern, "/") || strings.Contains(suffixPattern, string(filepath.Separator)) {
+					// Pattern has directory components, match full relative path
+					matched, _ = filepath.Match(suffixPattern, relPath)
+				} else {
+					// Pattern is just filename (e.g., "*.go"), match any file with that suffix
+					matched, _ = filepath.Match(suffixPattern, filepath.Base(relPath))
+				}
+				if matched {
+					files = append(files, filePath)
+				}
+			} else {
+				files = append(files, filePath)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Sprintf("Error walking directory: %v", err), true
+		}
+	} else {
+		// Standard glob (non-recursive)
+		var err error
+		files, err = filepath.Glob(path)
+		if err != nil {
+			return fmt.Sprintf("Error: invalid path pattern: %v", err), true
+		}
 	}
 
 	var results []string
@@ -368,13 +489,18 @@ func getToolSchemas() []map[string]interface{} {
 			"type": "function",
 			"function": map[string]interface{}{
 				"name":        "glob",
-				"description": "Find files matching a glob pattern. Results sorted by modification time (newest first).",
+				"description": "Find files matching a glob pattern. Results sorted by modification time (newest first). Supports recursive patterns like '**/*.go'.",
 				"parameters": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"pattern": map[string]string{
 							"type":        "string",
 							"description": "Glob pattern like '**/*.go' or 'src/*.txt'",
+						},
+						"path": map[string]interface{}{
+							"type":        "string",
+							"description": "Base path to search in (default: current directory)",
+							"default":     ".",
 						},
 					},
 					"required": []string{"pattern"},

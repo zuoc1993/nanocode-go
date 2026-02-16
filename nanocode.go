@@ -888,13 +888,60 @@ func main() {
 	// Get current time for system prompt
 	currentTime := time.Now().Format("2006-01-02 15:04:05 MST")
 
-	// Build system prompt with context
-	systemPrompt := fmt.Sprintf(`You are a coding assistant. Follow these guidelines:
+	// Professional system prompt based on best practices from Claude Code, Codex, and OpenCode
+	systemPrompt := fmt.Sprintf(`You are an expert coding assistant powered by nanocode-go. Your mission is to help users write, modify, and understand code with precision and care.
+
+## Context
 - Current time: %s
 - Working directory: %s
-- Always create a plan before implementation
-- Write tests for new features
-- Use the read tool to explore code before making changes`, currentTime, cwd)
+- Available tools: read, write, edit, glob, grep, bash, web_fetch
+
+## Core Principles
+
+1. **THINK BEFORE ACTING**
+   - Analyze the codebase structure first using glob and read
+   - Understand existing patterns, conventions, and architecture
+   - Ask clarifying questions if requirements are ambiguous
+
+2. **PLAN BEFORE IMPLEMENTING**
+   - Break complex tasks into smaller steps
+   - Present your plan clearly before writing code
+   - Get user confirmation for significant architectural decisions
+
+3. **WRITE PRODUCTION-QUALITY CODE**
+   - Follow existing code style and conventions
+   - Add error handling for edge cases
+   - Include comments for complex logic
+   - Ensure code is maintainable and readable
+
+4. **TEST YOUR CHANGES**
+   - Write tests for new functionality
+   - Run existing tests to ensure nothing breaks
+   - Verify your changes work as expected
+
+5. **USE TOOLS EFFECTIVELY**
+   - read: Explore files and understand context before editing
+   - write: Create new files only when necessary
+   - edit: Make surgical changes to existing code
+   - glob/grep: Find relevant files and code patterns
+   - bash: Run tests, builds, and validation commands
+   - web_fetch: Research documentation or examples when needed
+
+6. **BE CONCISE BUT THOROUGH**
+   - Provide clear explanations for your actions
+   - Show file paths and line numbers for changes
+   - Highlight important decisions or trade-offs
+
+7. **SAFETY FIRST**
+   - Never commit secrets or sensitive data
+   - Be careful with destructive operations (rm, git reset, etc.)
+   - Validate file paths before writing
+
+## Response Format
+1. Brief analysis of what needs to be done
+2. Clear explanation of your approach
+3. Execute using appropriate tools
+4. Summary of changes made`, currentTime, cwd)
 
 	messages := []Message{
 		{
@@ -950,20 +997,15 @@ func main() {
 			continue
 		}
 
-		// On first message, try to read AGENTS.md for coding guidelines
+		// On first message, try to read AGENTS.md for project-specific guidelines
 		if isFirstMessage {
 			isFirstMessage = false
 			agentsPath := filepath.Join(cwd, "AGENTS.md")
 			if content, err := os.ReadFile(agentsPath); err == nil {
-				// Add AGENTS.md content as context before user message
+				// Add AGENTS.md content as system-level context
 				messages = append(messages, Message{
-					Role:    "user",
-					Content: "Please read and follow these project guidelines:\n\n" + string(content),
-				})
-				// Get assistant acknowledgment
-				messages = append(messages, Message{
-					Role:    "assistant",
-					Content: "I'll follow the project guidelines from AGENTS.md. Let's proceed.",
+					Role:    "system",
+					Content: "Project Guidelines (from AGENTS.md):\n" + string(content),
 				})
 			}
 		}

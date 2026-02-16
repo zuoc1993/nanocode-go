@@ -1,1 +1,4 @@
-.worktrees/
+nanocode-go
+*.exe
+.env
+.DS_Store

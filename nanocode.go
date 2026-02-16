@@ -704,6 +704,33 @@ func truncate(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
+// getTerminalWidth returns the terminal width, capped at 80
+func getTerminalWidth() int {
+	// Try to get terminal width using stty
+	cmd := exec.Command("stty", "size")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err != nil {
+		return 40 // fallback
+	}
+
+	var rows, cols int
+	fmt.Sscanf(string(out), "%d %d", &rows, &cols)
+	if cols > 80 {
+		return 80
+	}
+	if cols < 20 {
+		return 40 // minimum reasonable width
+	}
+	return cols
+}
+
+// getSeparator returns a separator line of appropriate width
+func getSeparator() string {
+	width := getTerminalWidth()
+	return strings.Repeat("─", width)
+}
+
 // renderMarkdown converts basic markdown to terminal formatting
 // Supports: **bold** → bold text
 func renderMarkdown(s string) string {
@@ -762,7 +789,19 @@ func main() {
 
 	const maxMessages = 50 // Limit conversation to prevent OOM and token limits
 
-	fmt.Println(colorGreen + "nanocode-go started. Type /q to quit, /c to clear conversation." + colorReset)
+	// Get model and provider info for display
+	model := os.Getenv("MODEL")
+	if model == "" {
+		model = "anthropic/claude-3.5-sonnet"
+	}
+	provider := "OpenRouter"
+
+	// Display startup banner
+	fmt.Println()
+	fmt.Printf("  %s %s%s%s\n", colorGreen+"Model:"+colorReset, colorCyan, model, colorReset)
+	fmt.Printf("  %s %s%s%s\n", colorGreen+"API:"+colorReset, colorCyan, provider, colorReset)
+	fmt.Println()
+	fmt.Println(colorGreen + "nanocode-go started." + colorReset)
 	fmt.Println()
 
 	reader := bufio.NewReader(os.Stdin)
@@ -780,11 +819,11 @@ func main() {
 		input = strings.TrimSpace(input)
 
 		// Handle special commands
-		if input == "/q" || input == "exit" || input == "quit" {
+		if input == "/q" || input == "quit" {
 			fmt.Println(colorGreen + "Goodbye!" + colorReset)
 			break
 		}
-		if input == "/c" || input == "clear" {
+		if input == "/c" {
 			// Clear conversation (keep system message)
 			messages = messages[:1]
 			fmt.Println(colorGreen + "Conversation cleared." + colorReset)
@@ -807,8 +846,8 @@ func main() {
 
 		// Agentic loop
 		for {
-			// Print separator
-			fmt.Println(colorGreen + "────────────────────────────────────────" + colorReset)
+			// Print separator with dynamic width
+			fmt.Println(colorGreen + getSeparator() + colorReset)
 
 			// Call API
 			resp, err := callOpenRouter(messages, getToolSchemas())

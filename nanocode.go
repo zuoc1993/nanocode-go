@@ -888,7 +888,7 @@ func main() {
 	// Get current time for system prompt
 	currentTime := time.Now().Format("2006-01-02 15:04:05 MST")
 
-	// Professional system prompt based on best practices from Claude Code, Codex, and OpenCode
+	// Build system prompt with base guidelines
 	systemPrompt := fmt.Sprintf(`You are an expert coding assistant powered by nanocode-go. Your mission is to help users write, modify, and understand code with precision and care.
 
 ## Context
@@ -943,6 +943,12 @@ func main() {
 3. Execute using appropriate tools
 4. Summary of changes made`, currentTime, cwd)
 
+	// Try to load AGENTS.md and append to system prompt if exists
+	agentsPath := filepath.Join(cwd, "AGENTS.md")
+	if content, err := os.ReadFile(agentsPath); err == nil {
+		systemPrompt += "\n\n## Project Guidelines (from AGENTS.md)\n" + string(content)
+	}
+
 	messages := []Message{
 		{
 			Role:    "system",
@@ -968,7 +974,6 @@ func main() {
 	fmt.Println()
 
 	reader := bufio.NewReader(os.Stdin)
-	isFirstMessage := true
 
 	for {
 		// Print prompt
@@ -995,19 +1000,6 @@ func main() {
 		}
 		if input == "" {
 			continue
-		}
-
-		// On first message, try to read AGENTS.md for project-specific guidelines
-		if isFirstMessage {
-			isFirstMessage = false
-			agentsPath := filepath.Join(cwd, "AGENTS.md")
-			if content, err := os.ReadFile(agentsPath); err == nil {
-				// Add AGENTS.md content as system-level context
-				messages = append(messages, Message{
-					Role:    "system",
-					Content: "Project Guidelines (from AGENTS.md):\n" + string(content),
-				})
-			}
 		}
 
 		// Add user message

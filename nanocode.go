@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -502,6 +503,151 @@ func callOpenRouter(messages []Message, tools []map[string]interface{}) (*APIRes
 	return &apiResp, nil
 }
 
+// truncate shortens a string to maxLen characters
+func truncate(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
 func main() {
-	fmt.Println("nanocode-go initialized")
+	// Check for API key
+	if os.Getenv("OPENROUTER_API_KEY") == "" {
+		fmt.Println(colorRed + "Error: OPENROUTER_API_KEY environment variable not set" + colorReset)
+		fmt.Println("Get your key at: https://openrouter.ai/keys")
+		os.Exit(1)
+	}
+
+	// Initialize conversation
+	cwd, _ := os.Getwd()
+	messages := []Message{
+		{
+			Role:    "system",
+			Content: fmt.Sprintf("You are a concise coding assistant. Current working directory: %s", cwd),
+		},
+	}
+
+	fmt.Println(colorGreen + "nanocode-go started. Type /q to quit, /c to clear conversation." + colorReset)
+	fmt.Println()
+
+	reader := bufio.NewReader(os.Stdin)
+
+	for {
+		// Print prompt
+		fmt.Print(colorYellow + "❯ " + colorReset)
+
+		// Read user input
+		input, err := reader.ReadString('\n')
+		if err != nil {
+			fmt.Printf("Error reading input: %v\n", err)
+			continue
+		}
+		input = strings.TrimSpace(input)
+
+		// Handle special commands
+		if input == "/q" || input == "exit" || input == "quit" {
+			fmt.Println(colorGreen + "Goodbye!" + colorReset)
+			break
+		}
+		if input == "/c" || input == "clear" {
+			// Clear conversation (keep system message)
+			messages = messages[:1]
+			fmt.Println(colorGreen + "Conversation cleared." + colorReset)
+			continue
+		}
+		if input == "" {
+			continue
+		}
+
+		// Add user message
+		messages = append(messages, Message{
+			Role:    "user",
+			Content: input,
+		})
+
+		// Agentic loop
+		for {
+			// Print separator
+			fmt.Println(colorGreen + "────────────────────────────────────────" + colorReset)
+
+			// Call API
+			resp, err := callOpenRouter(messages, getToolSchemas())
+			if err != nil {
+				fmt.Printf(colorRed+"Error: %v"+colorReset+"\n", err)
+				messages = messages[:len(messages)-1] // Remove last user message on error
+				break
+			}
+
+			if len(resp.Choices) == 0 {
+				fmt.Println(colorRed + "Error: empty response from API" + colorReset)
+				break
+			}
+
+			assistantMsg := resp.Choices[0].Message
+
+			// Add assistant message to history
+			messages = append(messages, assistantMsg)
+
+			// Print assistant text content
+			if assistantMsg.Content != "" {
+				fmt.Println(colorCyan + "⏺ " + assistantMsg.Content + colorReset)
+			}
+
+			// Check for tool calls
+			if len(assistantMsg.ToolCalls) == 0 {
+				// No tools requested, conversation turn complete
+				break
+			}
+
+			// Execute tools
+			var toolResults []Message
+			for _, toolCall := range assistantMsg.ToolCalls {
+				// Print tool call
+				fmt.Printf("%s⏺ %s(%s)%s\n", colorGreen, toolCall.Function.Name, truncate(toolCall.Function.Arguments, 50), colorReset)
+
+				// Parse arguments
+				var args map[string]interface{}
+				if err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args); err != nil {
+					result := fmt.Sprintf("Error parsing arguments: %v", err)
+					fmt.Printf("  ⎿  %s%s%s\n", colorRed, truncate(result, 100), colorReset)
+					toolResults = append(toolResults, Message{
+						Role:       "tool",
+						ToolCallID: toolCall.ID,
+						Content:    result,
+					})
+					continue
+				}
+
+				// Execute tool
+				tool, exists := Tools[toolCall.Function.Name]
+				if !exists {
+					result := fmt.Sprintf("Error: unknown tool '%s'", toolCall.Function.Name)
+					fmt.Printf("  ⎿  %s%s%s\n", colorRed, truncate(result, 100), colorReset)
+					toolResults = append(toolResults, Message{
+						Role:       "tool",
+						ToolCallID: toolCall.ID,
+						Content:    result,
+					})
+					continue
+				}
+
+				result, isError := tool.Handler(args)
+				if isError {
+					fmt.Printf("  ⎿  %s%s%s\n", colorRed, truncate(result, 200), colorReset)
+				} else {
+					fmt.Printf("  ⎿  %s\n", truncate(result, 200))
+				}
+
+				toolResults = append(toolResults, Message{
+					Role:       "tool",
+					ToolCallID: toolCall.ID,
+					Content:    result,
+				})
+			}
+
+			// Add tool results to messages and continue loop
+			messages = append(messages, toolResults...)
+		}
+	}
 }
